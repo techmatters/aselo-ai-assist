@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Pre-commit hook for aselo-ai-assist.
+#
+# Runs ruff (format + check) on staged .py files, ruff on staged .ipynb
+# files, and detect-secrets on all staged files.
+#
+# To install (one time per clone):
+#     git config core.hooksPath .githooks
+#
+# Prereqs:
+#   - ruff on PATH (matches pyproject.toml target-version)
+#   - detect-secrets on PATH (optional; skipped with a warning if missing)
+#         pip install detect-secrets
+set -euo pipefail
+
+# --- list staged files -------------------------------------------------------
+
+staged_all=$(git diff --cached --name-only --diff-filter=ACMR || true)
+staged_py=$(echo "$staged_all" | grep -E '\.py$' || true)
+staged_nb=$(echo "$staged_all" | grep -E '\.ipynb$' || true)
+
+# --- ruff on staged Python files ---------------------------------------------
+# Config from pyproject.toml (target-version=py313).
+
+if [[ -n "$staged_py" ]]; then
+    echo "pre-commit: ruff format --check on staged Python files..."
+    echo "$staged_py" | xargs ruff format --check
+
+    echo "pre-commit: ruff check on staged Python files..."
+    echo "$staged_py" | xargs ruff check
+fi
+
+# --- ruff on staged notebooks -----------------------------------------------
+
+if [[ -n "$staged_nb" ]]; then
+    echo "pre-commit: ruff format --check on staged notebooks..."
+    echo "$staged_nb" | xargs ruff format --check --target-version=py313
+
+    echo "pre-commit: ruff check on staged notebooks..."
+    echo "$staged_nb" | xargs ruff check --target-version=py313
+fi
+
+# --- detect-secrets scan on all staged files --------------------------------
+
+if [[ -n "$staged_all" ]] && [[ -f .secrets.baseline ]]; then
+    if detect-secrets-hook --version &>/dev/null; then
+        echo "pre-commit: detect-secrets scan on staged files..."
+        echo "$staged_all" | xargs detect-secrets-hook --baseline .secrets.baseline
+    else
+        echo "pre-commit: WARNING: detect-secrets not runnable; skipping secret scan."
+        echo "           install with: pip install detect-secrets"
+    fi
+fi
+
+# --- optional private extension (per-clone, untracked) ----------------------
+
+if [[ -f .git/hooks/pre-commit-private ]]; then
+    # shellcheck source=/dev/null
+    source .git/hooks/pre-commit-private
+fi

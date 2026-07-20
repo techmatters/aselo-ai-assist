@@ -1,0 +1,5 @@
+# docker
+-e ./libs/open_ai
+-e ./libs/aws
+
+-r ./requirements.txt

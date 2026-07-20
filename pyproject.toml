@@ -1,0 +1,15 @@
+# Shared tool configuration for the aselo-ai monorepo.
+#
+# Package metadata (name, version, dependencies) lives in each package's
+# setup.py under assistant/lambdas/*/ and libs/*/. A future migration to
+# PEP 621 [project] tables here is possible but not required.
+
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+
+[tool.ruff.lint]
+# accept ruff's default rule selection
+
+[tool.ruff.format]
+# accept defaults (double quotes match repo convention)

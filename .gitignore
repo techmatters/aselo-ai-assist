@@ -1,0 +1,22 @@
+# Copyright (C) 2025-present Technology Matters
+# Licensed under AGPL-3.0-or-later.
+
+# Security: never commit these.
+.env
+**/.env
+*.key
+*.pem
+
+# Python
+**/__pycache__
+*.egg-info/
+.venv/
+
+# IDE / OS
+.idea/
+.vscode/
+**/.DS_Store
+
+# Local config files (only their .example.yaml counterparts ship).
+**.yaml
+!**.example.yaml

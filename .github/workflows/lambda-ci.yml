@@ -1,0 +1,146 @@
+# Copyright (C) 2025-present Technology Matters
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see https://www.gnu.org/licenses/.
+
+# CI: lint, tests, and secrets scan on push and PR; build+push image to ECR on push only.
+
+name: Lambda CI
+
+on: [push, pull_request]
+
+env:
+  PRIMARY_AWS_REGION: us-east-1
+
+jobs:
+  lint:
+    name: Lint All Code
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the code linting and formatting tool Ruff
+        run: pipx install ruff
+      # ruff reads target-version and other options from pyproject.toml
+      - name: Lint code with Ruff
+        run: ruff check --output-format=github
+      - name: Check code formatting with Ruff
+        run: ruff format --diff
+
+  test:
+    name: Test Lambda
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install PIP
+        shell: bash
+        run: python -m pip install --upgrade pip
+      - name: Install Dependencies
+        shell: bash
+        run: |
+          cd ./libs/aws
+          pip install -r requirements.txt
+          cd ../../libs/open_ai
+          pip install -r requirements.txt
+          cd ../../assistant/lambdas/llm-service
+          pip install -r local-requirements.txt
+      - name: Test with pytest
+        run: |
+          pip install pytest pytest-cov
+          python -m pytest assistant/lambdas/llm-service/unit-tests --doctest-modules --junitxml=junit/test-results.xml --cov=com --cov-report=xml --cov-report=html
+      - name: Publish Test Reports
+        uses: dorny/test-reporter@v1
+        if: success() || failure() # always run even if the previous step fails
+        with:
+          name: Unit Tests Report
+          path: '!(node_modules)/**/test-results.xml'
+          reporter: java-junit
+
+  build_lambda:
+    name: Build Lambda image and push to ECR
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.repository == 'techmatters/aselo-ai'
+    strategy:
+      matrix:
+        lambda:
+          - llm-service
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.PRIMARY_AWS_REGION }}
+          mask-aws-account-id: false
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Read ECR url from SSM
+        uses: techmatters/flex-plugins/.github/actions/inject-ssm-secrets@master
+        with:
+          ssm_parameter: /ai/lambda/${{ matrix.lambda }}/ecr-url
+          env_variable_name: ECR_URL
+
+      - name: Set Build Args
+        run: |
+          lambda_full_path="./${{ matrix.lambda }}"
+          build_lambda_name=$(basename "$lambda_full_path")
+          ref_name=${{ github.ref_name }}
+          echo "build_lambda_name=$build_lambda_name" >> "$GITHUB_ENV"
+          echo "ref_name_for_docker=${ref_name//\//_-}" >> "$GITHUB_ENV"
+        shell: bash
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile-assistant-lambda
+          build-args: |
+            lambda_name=${{ env.build_lambda_name }}
+          push: true
+          tags: ${{ env.ECR_URL }}:${{ github.ref_type }}.${{ env.ref_name_for_docker }},${{ env.ECR_URL }}:${{ github.sha }},${{ env.ECR_URL }}:latest
+
+  secrets:
+    name: Scan for secrets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install detect-secrets
+        run: pip install detect-secrets
+      - name: Scan against baseline
+        run: |
+          if [ ! -f .secrets.baseline ]; then
+            echo "::error::Missing .secrets.baseline"
+            exit 1
+          fi
+          detect-secrets scan --baseline .secrets.baseline
+          detect-secrets audit --report --baseline .secrets.baseline || true

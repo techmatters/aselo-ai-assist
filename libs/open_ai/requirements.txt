@@ -1,0 +1,4 @@
+# local
+-e .
+
+openai>=2.7.1
